@@ -21,6 +21,7 @@ const TICK_MS = 2000;
 const OSRM_URL = (process.env.OSRM_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
 const OSRM_GAP_MS = Number(process.env.OSRM_GAP_MS || 1100); // public demo server: max 1 req/s
 
+const [SIM_MIN_M, SIM_MAX_M] = (process.env.SIM_DIST_M || '3000-10000').split('-').map(Number); // 模擬車起點距集合點範圍
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 用 OSRM 規劃沿道路的路線；失敗回傳 null（改用直線模式）
@@ -95,7 +96,7 @@ export function createSim({ ingest, postMessage }) {
       const id = `sim_${eventId}_${i}`;
       upsertUser.run(id, `${name}（模擬）`, model, color, now);
       addMember.run(eventId, id, now);
-      const dist = 3000 + Math.random() * 7000;
+      const dist = SIM_MIN_M + Math.random() * (SIM_MAX_M - SIM_MIN_M);
       const brng = (i * 360) / n + Math.random() * 30; // 平均分散在各方向
       const [lat, lng] = destination(meet[0], meet[1], brng, dist);
       cars.push({
@@ -114,8 +115,6 @@ export function createSim({ ingest, postMessage }) {
         route: null,
         routeReady: false,
         s: 0,
-        battery: i === 1 ? 23 : Math.round(45 + Math.random() * 55), // 第 2 台低電量，示範警示
-        drain: 0.04 + Math.random() * 0.05,
         dropAt: i === 2 ? now + 40000 : 0, // 第 3 台中途失聯 75 秒，示範斷訊
         dropUntil: 0,
       });
@@ -199,12 +198,13 @@ export function createSim({ ingest, postMessage }) {
     function arrive(c, t) {
       c.arrived = true;
       c.speed = 0;
+      [c.lat, c.lng] = meet; // 抵達後停在集合點
+
       postMessage(eventId, c.id, 'quick', '🏁 到了');
       send(c, t);
     }
 
     function send(c, t) {
-      c.battery = Math.max(1, c.battery - c.drain);
       if (c.dropAt && t >= c.dropAt) {
         c.dropUntil = t + 75000;
         c.dropAt = 0;
@@ -212,7 +212,7 @@ export function createSim({ ingest, postMessage }) {
       if (c.dropUntil && t < c.dropUntil) return; // 模擬隧道/山區斷訊
       c.lastSent = t;
       const alt = 15 + 60 * (1 + Math.sin(c.lat * 900) * Math.cos(c.lng * 700)); // 假地形高度
-      ingest(eventId, c.id, [{ ts: t, lat: c.lat, lng: c.lng, speed: c.speed, heading: c.heading, accuracy: 4 + Math.random() * 6, alt, battery: c.battery }], 'sim');
+      ingest(eventId, c.id, [{ ts: t, lat: c.lat, lng: c.lng, speed: c.speed, heading: c.heading, accuracy: 4 + Math.random() * 6, alt }], 'sim');
     }
 
     state.timer = setInterval(tick, TICK_MS);

@@ -175,7 +175,7 @@ h3 { font-size: 15px; }
 .tile.lost { border-left-color: #eb5757; background: rgba(235,87,87,.08); }
 .tile.sel { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
 .tile-top { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.tile-vals { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.tile-vals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .tile-vals div { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; }
 .tile-vals b { font-size: 17px; font-family: ui-monospace, Menlo, monospace; }
 .tile-vals small { font-size: 10px; color: var(--muted); }
@@ -228,3 +228,18 @@ h3 { font-size: 15px; }
   .maplibregl-ctrl-bottom-right { right: 420px; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: 0; }
 }
+
+/* 指定訊息 */
+.direct-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.direct-row button { background: #232834; border: 1px solid var(--line); border-radius: 99px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+.direct-row button:active { background: var(--primary); }
+.bubble .to { font-weight: 700; margin-right: 6px; opacity: .85; }
+.msg.to-me .bubble { background: #f2c94c; color: #111; }
+.incoming { position: absolute; inset: 0; z-index: 30; display: flex; align-items: flex-start; justify-content: center; padding-top: calc(90px + var(--safe-t)); background: rgba(0,0,0,.35); }
+.incoming-card { background: var(--card); border: 3px solid var(--primary); border-radius: 18px; padding: 18px 26px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: pop .25s ease-out; max-width: 86vw; }
+.incoming-body { font-size: 30px; font-weight: 800; margin: 6px 0; }
+@keyframes pop { from { transform: scale(.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+/* 抵達集合點：停車格排列 */
+.car-marker.parked .car-label { top: 40px; font-size: 11px; padding: 1px 6px 1px 4px; max-width: 66px; overflow: hidden; text-overflow: ellipsis; }
+.car-marker.parked .car-rot { transition: none; }

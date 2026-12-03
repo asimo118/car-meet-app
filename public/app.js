@@ -182,8 +182,7 @@ createApp({
         hdg: h == null ? '—' : Math.round(h) + '°',
         card: h == null ? '方向' : CARD[Math.round(h / 45) % 8],
         alt: last?.alt == null ? '—' : Math.round(last.alt),
-        batt: last?.battery == null ? '—' : Math.round(last.battery),
-        battLow: last?.battery != null && last.battery < 20,
+        src: last ? srcLabel(last.source) : '—',
         acc: last?.accuracy == null ? '—' : Math.round(last.accuracy),
         link: age < 5000 ? 4 : age < 10000 ? 3 : age < 15000 ? 2 : age < 60000 ? 1 : 0,
         ageLabel: !last ? '—' : age < 60000 ? Math.round(age / 1000) + 's' : ago(last.ts),
@@ -199,7 +198,7 @@ createApp({
       for (const t of teleRows.value) c[t.st.key]++;
       return c;
     });
-    const alertCount = computed(() => statusCount.value.lost + teleRows.value.filter((t) => t.battLow).length);
+    const alertCount = computed(() => statusCount.value.lost);
     const selTele = computed(() => {
       const m = members.value.find((x) => x.user_id === selected.value);
       return m ? teleOf(m) : null;
@@ -222,9 +221,25 @@ createApp({
         if (p) flyTo(p.lat, p.lng, 15);
       }
     }
-    function callCar() {
+    const DIRECT = ['等你！', '到哪啦？', '慢慢來，注意安全', '我們先出發囉', '在集合點等你', '請回報狀況'];
+    const incoming = ref(null);
+    let incomingTimer;
+    async function sendDirect(text) {
       const t = selTele.value;
-      if (t) postMsg({ type: 'quick', body: `📣 @${t.name} 請回報狀況` });
+      if (!t || t.isMe) return;
+      await postMsg({ type: 'direct', body: text, to_user_id: t.uid });
+      say(`已傳給 ${t.name}：${text}`);
+    }
+    function sendDirectCustom() {
+      const text = prompt(`傳訊息給 ${selTele.value?.name}`, '');
+      if (text?.trim()) sendDirect(text.trim().slice(0, 200));
+    }
+    function showIncoming(m) {
+      incoming.value = m;
+      clearTimeout(incomingTimer);
+      incomingTimer = setTimeout(() => (incoming.value = null), 8000);
+      if (soundOn.value) beep(2);
+      navigator.vibrate?.([200, 100, 200]);
     }
 
     let logSeq = 0;
@@ -247,7 +262,6 @@ createApp({
         if (t.st.key === 'none') continue;
         const p = prevState.get(t.uid);
         const lag = lead != null && t.distM != null && ['moving', 'stopped'].includes(t.st.key) && t.distM - lead > (p?.lag ? 2000 : 3000);
-        const low = t.battLow;
         if (p) {
           if (p.st !== t.st.key) {
             if (t.st.key === 'lost') logEvent(t.uid, t.name, '失聯超過 60 秒', 'danger');
@@ -256,10 +270,9 @@ createApp({
             else if (p.st === 'lost' || p.st === 'weak') logEvent(t.uid, t.name, '恢復連線', 'ok');
             else if (t.st.key === 'moving' && p.st === 'stopped' && !p.departed) logEvent(t.uid, t.name, '出發', 'info');
           }
-          if (low && !p.low) logEvent(t.uid, t.name, `電量低（${t.batt}%）`, 'warn');
           if (lag && !p.lag) logEvent(t.uid, t.name, `落後領先車 ${((t.distM - lead) / 1000).toFixed(1)} km`, 'warn');
         }
-        prevState.set(t.uid, { st: t.st.key, low, lag, departed: p?.departed || t.st.key === 'moving' });
+        prevState.set(t.uid, { st: t.st.key, lag, departed: p?.departed || t.st.key === 'moving' });
       }
     }
     setInterval(checkAlerts, 2000);
@@ -283,13 +296,6 @@ createApp({
       } catch {}
     }
 
-    let battLevel = null;
-    navigator.getBattery?.()
-      .then((b) => {
-        battLevel = b.level * 100;
-        b.addEventListener('levelchange', () => (battLevel = b.level * 100));
-      })
-      .catch(() => {});
 
     // ---------- session ----------
     function setSession(d) {
@@ -445,6 +451,7 @@ createApp({
       follow.value = false;
       eventLog.value = [];
       prevState.clear();
+      arrivedOrder.clear();
     }
     function leaveEvent() {
       cleanupEvent();
@@ -636,6 +643,9 @@ createApp({
       }
       const L = m.last;
       m.marker.setLngLat([props.lng, props.lat]);
+      const off = props.offset || [0, 0];
+      const offKey = off.join(',');
+      if (L.off !== offKey) m.marker.setOffset(off);
       const rot = Math.round(props.heading * 2) / 2;
       if (L.rot !== rot) m.rot.style.transform = `rotate(${rot}deg)`;
       if (L.color !== props.color) m.el.style.setProperty('--c', props.color);
@@ -643,12 +653,12 @@ createApp({
         m.nm.textContent = props.name;
         m.badge.textContent = (props.name || '?').trim().charAt(0);
       }
-      const sp = props.speed == null || props.stale ? '' : `${Math.round(props.speed * 3.6)}`;
+      const sp = props.speed == null || props.stale || props.parked ? '' : `${Math.round(props.speed * 3.6)}`;
       if (L.sp !== sp) m.sp.textContent = sp ? sp + ' km/h' : '';
-      const cls = `car-marker${props.me ? ' me' : ''}${props.stale ? ' stale' : ''}${props.hasHeading ? '' : ' nohead'}${props.sel ? ' sel' : ''}`;
+      const cls = `car-marker${props.me ? ' me' : ''}${props.stale ? ' stale' : ''}${props.hasHeading ? '' : ' nohead'}${props.sel ? ' sel' : ''}${props.parked ? ' parked' : ''}`;
       if (L.cls !== cls) m.el.className = cls;
       if (L.z !== (props.me ? 3 : 2)) m.el.style.zIndex = props.me ? 3 : 2;
-      m.last = { rot, color: props.color, name: props.name, sp, cls, z: props.me ? 3 : 2 };
+      m.last = { rot, color: props.color, name: props.name, sp, cls, z: props.me ? 3 : 2, off: offKey };
     }
     function pruneMarkers(store, keep) {
       for (const [uid, m] of store) {
@@ -694,6 +704,25 @@ createApp({
     function scheduleRender() {
       if (!rafId) rafId = requestAnimationFrame(renderCars);
     }
+    // 抵達集合點（150 m 內且幾乎靜止）的車：一律停在集合點，依抵達順序排成停車格
+    const ARRIVE_M = 150;
+    const arrivedOrder = new Map(); // uid -> 首次抵達時間
+    function isParked(p) {
+      const e = event.value;
+      return !!(p && e?.meet_lat != null && (p.speed ?? 0) < 3 && haversine(p.lat, p.lng, e.meet_lat, e.meet_lng) < ARRIVE_M);
+    }
+    function parkingSlots(uids) {
+      const PER_ROW = 4, DX = 70, DY = 62, TOP = 30;
+      const slots = new Map();
+      uids.forEach((uid, i) => {
+        const row = Math.floor(i / PER_ROW);
+        const inRow = Math.min(PER_ROW, uids.length - row * PER_ROW);
+        const col = i % PER_ROW;
+        slots.set(uid, [Math.round((col - (inRow - 1) / 2) * DX), TOP + row * DY]);
+      });
+      return slots;
+    }
+
     function renderCars() {
       rafId = null;
       if (!map) return;
@@ -701,13 +730,22 @@ createApp({
       let moving = false;
       const keep = new Set();
       if (tab.value !== 'replay') {
+        const e = event.value;
+        for (const uid of anim.keys()) {
+          if (isParked(lastPos[uid])) arrivedOrder.has(uid) || arrivedOrder.set(uid, Date.now());
+          else arrivedOrder.delete(uid);
+        }
+        const slots = parkingSlots([...arrivedOrder].sort((x, y) => x[1] - y[1]).map(([u]) => u));
         for (const [uid, a] of anim) {
           const m = memberMap.value[uid];
           const last = lastPos[uid];
-          const pos = currentAnimPos(a, t);
-          if (t - a.t0 < ANIM_MS) moving = true;
+          const slot = slots.get(uid);
+          const pos = slot ? { lat: e.meet_lat, lng: e.meet_lng, h: 0 } : currentAnimPos(a, t);
+          if (!slot && t - a.t0 < ANIM_MS) moving = true;
           keep.add(uid);
           upsertMarker(liveMarkers, uid, {
+            offset: slot || [0, 0],
+            parked: !!slot,
             lat: pos.lat,
             lng: pos.lng,
             heading: norm(pos.h),
@@ -716,7 +754,7 @@ createApp({
             speed: last?.speed,
             me: uid === me.value.id,
             stale: last ? Date.now() - last.ts > STALE_MS : true,
-            hasHeading: a.hasHeading,
+            hasHeading: slot ? true : a.hasHeading,
             sel: uid === selected.value,
           });
         }
@@ -773,7 +811,8 @@ createApp({
       socket.on('message', (m) => {
         messages.value.push(m);
         if (tab.value !== 'chat' || !sheetOpen.value) unread.value++;
-        if (m.type === 'quick' && m.user_id !== me.value.id) say(`${m.nickname}：${m.body}`);
+        if (m.to_user_id === me.value.id) showIncoming(m);
+        else if ((m.type === 'quick' || m.type === 'direct') && m.user_id !== me.value.id) say(`${m.nickname}${m.to_nickname ? ' → ' + m.to_nickname : ''}：${m.body}`);
         scrollChat();
       });
       socket.on('member', () => loadMembers());
@@ -828,7 +867,7 @@ createApp({
       const moving = (c.speed ?? 0) > 0.8;
       const heading = moving && c.heading != null && !Number.isNaN(c.heading) ? c.heading : compassHeading;
       if (lastGeo && pos.timestamp - lastGeo.ts < 1000 && haversine(lastGeo.lat, lastGeo.lng, c.latitude, c.longitude) < 5) return;
-      const p = { ts: pos.timestamp, lat: c.latitude, lng: c.longitude, speed: c.speed, heading, accuracy: c.accuracy, alt: c.altitude, battery: battLevel };
+      const p = { ts: pos.timestamp, lat: c.latitude, lng: c.longitude, speed: c.speed, heading, accuracy: c.accuracy, alt: c.altitude };
       lastGeo = { ...p, sentAt: Date.now() };
       gpsInfo.value = `±${Math.round(c.accuracy)}m`;
       if (c.accuracy > 100) return;
@@ -847,7 +886,7 @@ createApp({
     async function flush() {
       // 靜止時 watchPosition 不會觸發：每 10 秒補送最後位置當心跳，避免被判定失聯
       if (sharing.value && lastGeo && !buffer.length && Date.now() - lastGeo.sentAt > 10000) {
-        const hb = { ...lastGeo, ts: Date.now(), battery: battLevel };
+        const hb = { ...lastGeo, ts: Date.now() };
         delete hb.sentAt;
         buffer.push(hb);
         lastGeo.sentAt = Date.now();
@@ -1001,11 +1040,26 @@ createApp({
     function renderReplay() {
       if (!map || tab.value !== 'replay') return;
       const keep = new Set();
-      for (const u of replay.users) {
-        const s = sampleAt(u, replay.t);
-        if (!s) continue;
+      const e = event.value;
+      const samples = replay.users.map((u) => [u, sampleAt(u, replay.t)]).filter(([, s]) => s);
+      const parkedIds = samples.filter(([, s]) => isParked({ lat: s.lat, lng: s.lng, speed: s.done ? 0 : s.speed })).map(([u]) => u.id);
+      const slots = parkingSlots(parkedIds);
+      for (const [u, s] of samples) {
         keep.add(u.id);
-        upsertMarker(replayMarkers, u.id, { lat: s.lat, lng: s.lng, heading: norm(s.h), name: u.name, color: u.color, speed: s.speed, me: u.id === me.value.id, stale: !!(s.done || s.gap), hasHeading: s.hasHeading });
+        const slot = slots.get(u.id);
+        upsertMarker(replayMarkers, u.id, {
+          offset: slot || [0, 0],
+          parked: !!slot,
+          lat: slot ? e.meet_lat : s.lat,
+          lng: slot ? e.meet_lng : s.lng,
+          heading: slot ? 0 : norm(s.h),
+          name: u.name,
+          color: u.color,
+          speed: s.speed,
+          me: u.id === me.value.id,
+          stale: !slot && !!(s.done || s.gap),
+          hasHeading: slot ? true : s.hasHeading,
+        });
         if (replay.follow === u.id) map.jumpTo({ center: [s.lng, s.lat] });
       }
       pruneMarkers(replayMarkers, keep);
@@ -1090,7 +1144,8 @@ createApp({
       demoLogin, logout, go, createEvent, joinEvent, openEvent, leaveEvent, saveProfile, createToken, deleteToken,
       toggleShare, enableCompass, sendQuick, sendText, sendLocation, setTab, loadReplay, renderReplay, togglePlay,
       startSim, stopSim, endEvent, shareInvite, flyTo, flyToUser, centerMe, fitAll,
-      selected, follow, soundOn, eventLog, teleRows, statusCount, alertCount, selTele, selectCar, toggleFollow, callCar,
+      selected, follow, soundOn, eventLog, teleRows, statusCount, alertCount, selTele, selectCar, toggleFollow,
+      directMsgs: DIRECT, incoming, sendDirect, sendDirectCustom,
     };
   },
 }).mount('#app');

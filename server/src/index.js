@@ -71,7 +71,7 @@ const q = {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ),
   insertMsg: db.prepare(
-    `INSERT INTO messages (event_id, user_id, type, body, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO messages (event_id, user_id, type, body, lat, lng, created_at, to_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ),
   activeEventsForUser: db.prepare(
     `SELECT e.id FROM events e JOIN event_members m ON m.event_id = e.id
@@ -177,10 +177,11 @@ setInterval(() => {
   dirty.clear();
 }, BROADCAST_MS);
 
-function postMessage(eventId, userId, type, body, lat = null, lng = null) {
+function postMessage(eventId, userId, type, body, lat = null, lng = null, toUserId = null) {
   const created_at = now();
-  const info = q.insertMsg.run(eventId, userId, type, body, lat, lng, created_at);
+  const info = q.insertMsg.run(eventId, userId, type, body, lat, lng, created_at, toUserId);
   const u = q.userById.get(userId);
+  const to = toUserId ? q.userById.get(toUserId) : null;
   const msg = {
     id: info.lastInsertRowid,
     event_id: eventId,
@@ -192,6 +193,8 @@ function postMessage(eventId, userId, type, body, lat = null, lng = null) {
     lat,
     lng,
     created_at,
+    to_user_id: toUserId,
+    to_nickname: to?.nickname || null,
   };
   io.to(`event:${eventId}`).emit('message', msg);
   return msg;
@@ -430,7 +433,8 @@ api.get('/events/:id/messages', auth, eventMember, (req, res) => {
   const before = num(req.query.before);
   const rows = db
     .prepare(
-      `SELECT m.*, u.nickname, u.car_color FROM messages m JOIN users u ON u.id = m.user_id
+      `SELECT m.*, u.nickname, u.car_color, t.nickname AS to_nickname FROM messages m JOIN users u ON u.id = m.user_id
+       LEFT JOIN users t ON t.id = m.to_user_id
        WHERE m.event_id = ? ${before ? 'AND m.id < ?' : ''} ORDER BY m.id DESC LIMIT ?`
     )
     .all(...(before ? [req.event.id, before, limit] : [req.event.id, limit]));
@@ -438,10 +442,15 @@ api.get('/events/:id/messages', auth, eventMember, (req, res) => {
 });
 
 api.post('/events/:id/messages', auth, eventMember, (req, res) => {
-  const type = ['text', 'quick', 'location'].includes(req.body.type) ? req.body.type : 'text';
+  const type = ['text', 'quick', 'location', 'direct'].includes(req.body.type) ? req.body.type : 'text';
   const body = String(req.body.body || '').trim().slice(0, 500);
   if (!body && type !== 'location') return err(res, 400, 'invalid', 'body required');
-  res.status(201).json(postMessage(req.event.id, req.user.id, type, body, num(req.body.lat), num(req.body.lng)));
+  let toUserId = null;
+  if (req.body.to_user_id) {
+    if (!q.member.get(req.event.id, req.body.to_user_id)) return err(res, 400, 'invalid', 'Recipient is not a member');
+    toUserId = req.body.to_user_id;
+  }
+  res.status(201).json(postMessage(req.event.id, req.user.id, toUserId ? 'direct' : type, body, num(req.body.lat), num(req.body.lng), toUserId));
 });
 
 // ---------- demo simulator ----------

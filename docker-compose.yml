@@ -15,6 +15,8 @@ services:
       DEMO_LOGIN: ${DEMO_LOGIN:-true}
       # 模擬車輛沿道路行駛用的路線服務（預設 OSRM 公共 demo 伺服器）
       OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+      # 模擬車起點距集合點（公尺範圍）
+      SIM_DIST_M: ${SIM_DIST_M:-3000-10000}
     volumes:
       - carmeet_data:/data
     restart: unless-stopped

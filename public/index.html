@@ -137,6 +137,13 @@
 
       <div v-if="pickMeet" class="banner glass">點地圖選擇集合點 <button class="btn small" @click="pickMeet = false">取消</button></div>
       <div v-if="toast" class="toast glass">{{ toast }}</div>
+      <div v-if="incoming" class="incoming" @click="incoming = null">
+        <div class="incoming-card" :style="{ borderColor: incoming.car_color }">
+          <div class="small muted">{{ incoming.nickname }} 傳給你</div>
+          <div class="incoming-body">{{ incoming.body }}</div>
+          <div class="small muted">點一下關閉</div>
+        </div>
+      </div>
 
       <div v-if="selTele && tab !== 'replay'" class="hud glass">
         <div class="hud-head">
@@ -159,15 +166,18 @@
         </div>
         <div class="hud-grid">
           <div><small>高度</small><b>{{ selTele.alt }} m</b></div>
-          <div :class="{ low: selTele.battLow }"><small>電量</small><b>{{ selTele.batt }}%</b></div>
           <div><small>GPS</small><b>±{{ selTele.acc }} m</b></div>
           <div><small>訊號</small><b><span class="bars"><i v-for="n in 4" :key="n" :class="{ on: n <= selTele.link }"></i></span> {{ selTele.ageLabel }}</b></div>
           <div><small>距集合</small><b>{{ selTele.dist }} {{ selTele.distUnit }}</b></div>
           <div><small>預估抵達</small><b>{{ selTele.eta }}</b></div>
+          <div><small>來源</small><b>{{ selTele.src }}</b></div>
+        </div>
+        <div v-if="!selTele.isMe" class="direct-row">
+          <button v-for="d in directMsgs" :key="d" @click="sendDirect(d)">{{ d }}</button>
+          <button @click="sendDirectCustom">✏️ 自訂</button>
         </div>
         <div class="row">
           <button class="btn small grow" :class="{ primary: follow }" @click="toggleFollow">{{ follow ? '🎯 跟隨中' : '🎯 跟隨' }}</button>
-          <button class="btn small grow" @click="callCar">📣 呼叫</button>
           <button class="btn small grow" @click="flyToUser(selected)">🔍 定位</button>
         </div>
       </div>
@@ -212,7 +222,6 @@
                 <div><b>{{ t.spd }}</b><small>km/h</small></div>
                 <div><b>{{ t.hdg }}</b><small>{{ t.card }}</small></div>
                 <div><b>{{ t.alt }}</b><small>m</small></div>
-                <div :class="{ low: t.battLow }"><b>{{ t.batt }}</b><small>%電量</small></div>
                 <div><b>{{ t.dist }}</b><small>{{ t.distUnit }}</small></div>
               </div>
             </div>
@@ -228,11 +237,11 @@
 
         <div v-show="tab === 'chat'" class="sheet-body chat">
           <div class="msgs" ref="msgBox">
-            <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.user_id === me.id, quick: m.type === 'quick' }">
+            <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.user_id === me.id, quick: m.type === 'quick' || m.type === 'direct', 'to-me': m.to_user_id === me.id }">
               <div class="who small" :style="{ color: m.car_color }">{{ m.nickname }} · {{ clock(m.created_at) }}</div>
               <div class="bubble" @click="m.type === 'location' && flyTo(m.lat, m.lng)">
                 <span v-if="m.type === 'location'">📍 {{ m.body || '我的位置' }}（點擊查看）</span>
-                <span v-else>{{ m.body }}</span>
+                <span v-else><span v-if="m.to_user_id" class="to">→ @{{ m.to_nickname }}</span>{{ m.body }}</span>
               </div>
             </div>
           </div>

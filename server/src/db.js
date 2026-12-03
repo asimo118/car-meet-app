@@ -80,3 +80,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_event ON messages(event_id, id);
 const cols = db.prepare('PRAGMA table_info(positions)').all().map((c) => c.name);
 if (!cols.includes('alt')) db.exec('ALTER TABLE positions ADD COLUMN alt REAL');
 if (!cols.includes('battery')) db.exec('ALTER TABLE positions ADD COLUMN battery REAL');
+
+// v3: directed messages
+const mcols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
+if (!mcols.includes('to_user_id')) db.exec('ALTER TABLE messages ADD COLUMN to_user_id TEXT');
