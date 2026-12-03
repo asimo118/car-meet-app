@@ -1,0 +1,25 @@
+# 本機從原始碼 build：docker compose -f docker-compose.build.yml up -d --build
+services:
+  app:
+    build: .
+    image: car-meet-app:local
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-please-change-me}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      DEMO_LOGIN: ${DEMO_LOGIN:-true}
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://app:3000
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  data:

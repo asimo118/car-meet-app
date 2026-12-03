@@ -1,0 +1,9 @@
+{
+  "name": "車聚雷達 Demo",
+  "short_name": "車聚雷達",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -1,0 +1,32 @@
+# Portainer：Stacks → Add stack → Repository
+#   Repository URL：https://github.com/asimo118/car-meet-app
+#   Reference：refs/heads/release
+#   Compose path：docker-compose.yml
+services:
+  app:
+    image: ghcr.io/asimo118/car-meet-app:latest
+    pull_policy: always
+    container_name: carmeet-app
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-please-change-me}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      DEMO_LOGIN: ${DEMO_LOGIN:-true}
+      # 模擬車輛沿道路行駛用的路線服務（預設 OSRM 公共 demo 伺服器）
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+    volumes:
+      - carmeet_data:/data
+    restart: unless-stopped
+
+  # 臨時 HTTPS 網址：carmeet-tunnel 的 Logs 找 trycloudflare.com
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: carmeet-tunnel
+    command: tunnel --no-autoupdate --url http://app:3000
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  carmeet_data:

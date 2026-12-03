@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0f1115" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <title>車聚雷達 Demo</title>
+  <link rel="stylesheet" href="/vendor/maplibre-gl.css" />
+  <link rel="stylesheet" href="/style.css" />
+  <script src="/vendor/maplibre-gl.js"></script>
+  <script src="/vendor/qrcode.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <div id="app" v-cloak>
+    <!-- LOGIN -->
+    <section v-if="view === 'login'" class="page center">
+      <div class="card login">
+        <div class="logo">📡</div>
+        <h1>車聚雷達 <small>Demo</small></h1>
+        <p class="muted">即時位置 · 方向 · 聊天 · 軌跡回放</p>
+        <div v-if="config.google_client_id" id="gbtn" class="gbtn"></div>
+        <div v-if="config.google_client_id && config.demo_login" class="divider"><span>或 Demo 登入</span></div>
+        <form v-if="config.demo_login" @submit.prevent="demoLogin" class="stack">
+          <input v-model.trim="loginForm.nickname" placeholder="暱稱" maxlength="30" required />
+          <input v-model.trim="loginForm.car_model" placeholder="車款（例：BMW iX2）" maxlength="40" />
+          <label class="row color">車色 <input type="color" v-model="loginForm.car_color" /></label>
+          <button class="btn primary big" type="submit">進入</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- HOME -->
+    <section v-else-if="view === 'home'" class="page">
+      <header class="topbar">
+        <h2>我的車聚</h2>
+        <button class="icon" @click="go('settings')" title="設定">⚙️</button>
+      </header>
+      <div class="content stack">
+        <div class="card stack">
+          <h3>建立車聚</h3>
+          <input v-model.trim="createForm.title" placeholder="活動名稱（例：週六北海岸夜騎）" maxlength="60" />
+          <input v-model.trim="createForm.meet_name" placeholder="集合點名稱（地圖上可再調整）" maxlength="60" />
+          <button class="btn primary" @click="createEvent" :disabled="!createForm.title">建立</button>
+        </div>
+        <div class="card row">
+          <input v-model.trim="joinCode" placeholder="輸入邀請碼" maxlength="6" class="grow upper" />
+          <button class="btn" @click="joinEvent(joinCode)" :disabled="joinCode.length < 6">加入</button>
+        </div>
+        <div v-if="!events.length" class="muted center-text">還沒有車聚</div>
+        <div v-for="e in events" :key="e.id" class="card event-item" @click="openEvent(e.id)">
+          <div class="grow">
+            <div class="title">{{ e.title }}</div>
+            <div class="muted small">{{ e.meet_name || '未設定集合點' }} · {{ e.member_count }} 人 · 邀請碼 {{ e.invite_code }}</div>
+          </div>
+          <span class="badge" :class="e.status">{{ e.status === 'active' ? '進行中' : '已結束' }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section v-else-if="view === 'settings'" class="page">
+      <header class="topbar">
+        <button class="icon" @click="go('home')">←</button>
+        <h2>設定</h2>
+        <span></span>
+      </header>
+      <div class="content stack">
+        <div class="card stack">
+          <h3>個人資料</h3>
+          <input v-model.trim="profile.nickname" placeholder="暱稱" />
+          <input v-model.trim="profile.car_model" placeholder="車款" />
+          <label class="row color">車色 <input type="color" v-model="profile.car_color" /></label>
+          <button class="btn primary" @click="saveProfile">儲存</button>
+        </div>
+        <div class="card stack">
+          <h3>背景定位（Traccar Client）</h3>
+          <p class="muted small">開 Google Maps / Apple Maps 導航時，網頁會停止定位。安裝免費的 <b>Traccar Client</b> App，背景持續上傳位置。</p>
+          <ol class="small steps">
+            <li>App Store / Google Play 安裝「Traccar Client」</li>
+            <li>按下方「產生 Token」</li>
+            <li>App 設定：<br />Server URL：<code>{{ ingestUrl }}</code><br />Device identifier：填 Token</li>
+            <li>定位精度選「高」、間隔 3–5 秒，開啟服務</li>
+          </ol>
+          <button class="btn primary" @click="createToken">產生 Token</button>
+          <div v-if="newToken" class="token-box">
+            <div class="small muted">只顯示一次，請複製到 Traccar Client：</div>
+            <code class="token">{{ newToken }}</code>
+            <div class="row">
+              <button class="btn" @click="copy(newToken)">複製 Token</button>
+              <button class="btn" @click="copy(ingestUrl)">複製 URL</button>
+            </div>
+            <div class="qr" v-html="qrSvg(newToken)"></div>
+          </div>
+          <div v-for="t in tokens" :key="t.id" class="row token-row">
+            <code class="grow">{{ t.hint }}</code>
+            <span class="small muted">{{ t.last_used_at ? '最後上傳 ' + ago(t.last_used_at) : '尚未使用' }}</span>
+            <button class="icon" @click="deleteToken(t.id)">🗑</button>
+          </div>
+        </div>
+        <button class="btn danger" @click="logout">登出</button>
+      </div>
+    </section>
+
+    <!-- EVENT -->
+    <section v-else-if="view === 'event'" class="event-page">
+      <div id="map"></div>
+
+      <header class="map-top">
+        <button class="icon glass" @click="leaveEvent">←</button>
+        <div class="glass title-box grow" @click="showInvite = true">
+          <div class="title">{{ event?.title }}</div>
+          <div class="small muted">
+            <span :class="['dot', socketOk ? 'on' : 'off']"></span>
+            {{ onlineCount }} 在線 · {{ members.length }} 人 · {{ event?.status === 'ended' ? '已結束' : '邀請 ' + event?.invite_code }}
+          </div>
+        </div>
+        <button class="icon glass" @click="showMenu = !showMenu">⋯</button>
+      </header>
+
+      <div v-if="showMenu" class="menu glass">
+        <button @click="showInvite = true; showMenu = false">📨 邀請車友</button>
+        <button @click="fitAll(); showMenu = false">🗺 顯示全部</button>
+        <button @click="enableCompass(); showMenu = false">🧭 啟用羅盤（停車方向）</button>
+        <template v-if="isOwner && event?.status === 'active'">
+          <button @click="pickMeet = true; showMenu = false">📍 設定集合點（點地圖）</button>
+          <button v-if="!event.sim_running" @click="startSim(); showMenu = false">🤖 加入模擬車輛（Demo）</button>
+          <button v-else @click="stopSim(); showMenu = false">⏹ 停止模擬車輛</button>
+          <button class="danger-text" @click="endEvent(); showMenu = false">🏁 結束活動</button>
+        </template>
+      </div>
+
+      <div v-if="pickMeet" class="banner glass">點地圖選擇集合點 <button class="btn small" @click="pickMeet = false">取消</button></div>
+      <div v-if="toast" class="toast glass">{{ toast }}</div>
+
+      <div class="fab-col">
+        <button class="fab glass" @click="centerMe" title="我的位置">◎</button>
+      </div>
+
+      <button v-if="event?.status === 'active' && tab !== 'replay'" class="share-btn" :class="{ on: sharing }" @click="toggleShare">
+        <span v-if="sharing">● 分享中 <small>{{ gpsInfo }}</small></span>
+        <span v-else>開始分享位置</span>
+      </button>
+
+      <div class="sheet" :class="{ open: sheetOpen }">
+        <div class="sheet-handle" @click="sheetOpen = !sheetOpen"><span></span></div>
+        <nav class="tabs">
+          <button :class="{ active: tab === 'members' }" @click="setTab('members')">成員</button>
+          <button :class="{ active: tab === 'chat' }" @click="setTab('chat')">聊天 <span v-if="unread" class="pill">{{ unread }}</span></button>
+          <button :class="{ active: tab === 'replay' }" @click="setTab('replay')">回放</button>
+        </nav>
+
+        <div v-show="tab === 'members'" class="sheet-body">
+          <div v-for="m in memberRows" :key="m.user_id" class="member" @click="flyToUser(m.user_id)">
+            <span class="car-dot" :style="{ background: m.car_color }"></span>
+            <div class="grow">
+              <div class="name">
+                {{ m.nickname }} <span v-if="m.user_id === me.id" class="tag">我</span>
+                <span v-if="m.role === 'owner'" class="tag">主辦</span>
+                <span v-if="online.has(m.user_id)" class="dot on"></span>
+              </div>
+              <div class="small muted">{{ m.car_model || '—' }}</div>
+            </div>
+            <div class="right small">
+              <div v-if="m.last">{{ kmh(m.last.speed) }} km/h <span class="src">{{ srcLabel(m.last.source) }}</span></div>
+              <div v-if="m.last" class="muted">{{ distLabel(m.last) }} · {{ ago(m.last.ts) }}</div>
+              <div v-else class="muted">尚無位置</div>
+            </div>
+          </div>
+        </div>
+
+        <div v-show="tab === 'chat'" class="sheet-body chat">
+          <div class="msgs" ref="msgBox">
+            <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.user_id === me.id, quick: m.type === 'quick' }">
+              <div class="who small" :style="{ color: m.car_color }">{{ m.nickname }} · {{ clock(m.created_at) }}</div>
+              <div class="bubble" @click="m.type === 'location' && flyTo(m.lat, m.lng)">
+                <span v-if="m.type === 'location'">📍 {{ m.body || '我的位置' }}（點擊查看）</span>
+                <span v-else>{{ m.body }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="quick-row">
+            <button v-for="qm in quickMsgs" :key="qm" @click="sendQuick(qm)">{{ qm }}</button>
+            <button @click="sendLocation">📍 位置</button>
+          </div>
+          <form class="row send" @submit.prevent="sendText">
+            <input v-model="chatInput" placeholder="訊息…" class="grow" maxlength="500" />
+            <button class="btn primary" :disabled="!chatInput.trim()">送出</button>
+          </form>
+        </div>
+
+        <div v-show="tab === 'replay'" class="sheet-body replay">
+          <div v-if="replay.loading" class="muted">載入軌跡中…</div>
+          <div v-else-if="!replay.users.length" class="muted">還沒有軌跡資料</div>
+          <template v-else>
+            <div class="row">
+              <button class="btn primary" @click="togglePlay">{{ replay.playing ? '⏸' : '▶' }}</button>
+              <input type="range" class="grow" :min="replay.start" :max="replay.end" step="1000" v-model.number="replay.t" @input="renderReplay" />
+            </div>
+            <div class="row small">
+              <span class="grow">{{ clock(replay.t, true) }}（{{ replayElapsed }}）</span>
+              <select v-model.number="replay.speed">
+                <option :value="1">1x</option><option :value="10">10x</option><option :value="30">30x</option>
+                <option :value="60">60x</option><option :value="120">120x</option>
+              </select>
+              <button class="btn small" @click="loadReplay">重新載入</button>
+            </div>
+            <div class="row small wrap">
+              <label v-for="u in replay.users" :key="u.id" class="chip" :style="{ borderColor: u.color }">
+                <input type="radio" :value="u.id" v-model="replay.follow" /> {{ u.name }}
+              </label>
+              <label class="chip"><input type="radio" value="" v-model="replay.follow" /> 不跟隨</label>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="showInvite" class="modal" @click.self="showInvite = false">
+        <div class="card stack center-text">
+          <h3>邀請車友</h3>
+          <div class="qr big" v-html="qrSvg(inviteUrl)"></div>
+          <div class="code">{{ event?.invite_code }}</div>
+          <code class="small">{{ inviteUrl }}</code>
+          <div class="row">
+            <button class="btn primary grow" @click="shareInvite">分享連結</button>
+            <button class="btn grow" @click="copy(inviteUrl)">複製</button>
+          </div>
+          <button class="btn" @click="showInvite = false">關閉</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
