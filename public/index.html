@@ -138,6 +138,40 @@
       <div v-if="pickMeet" class="banner glass">點地圖選擇集合點 <button class="btn small" @click="pickMeet = false">取消</button></div>
       <div v-if="toast" class="toast glass">{{ toast }}</div>
 
+      <div v-if="selTele && tab !== 'replay'" class="hud glass">
+        <div class="hud-head">
+          <span class="car-dot" :style="{ background: selTele.color }"></span>
+          <b class="grow ellipsis">{{ selTele.name }}</b>
+          <span class="st-chip" :class="selTele.st.key">{{ selTele.st.label }}</span>
+          <button class="icon small-icon" @click="selectCar(null)">✕</button>
+        </div>
+        <div class="hud-main">
+          <div class="hud-spd"><b>{{ selTele.spd }}</b><small>km/h</small></div>
+          <svg class="compass" viewBox="0 0 64 64">
+            <circle cx="32" cy="32" r="29" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="2" />
+            <text x="32" y="11" text-anchor="middle">N</text><text x="56" y="36" text-anchor="middle">E</text>
+            <text x="32" y="60" text-anchor="middle">S</text><text x="8" y="36" text-anchor="middle">W</text>
+            <g :transform="`rotate(${selTele.hdgRaw ?? 0} 32 32)`" :opacity="selTele.hdgRaw == null ? 0.25 : 1">
+              <path d="M32 12 L39 36 L32 31 L25 36 Z" :fill="selTele.color" stroke="#fff" stroke-width="1.5" />
+            </g>
+          </svg>
+          <div class="hud-hdg"><b>{{ selTele.hdg }}</b><small>{{ selTele.card }}</small></div>
+        </div>
+        <div class="hud-grid">
+          <div><small>高度</small><b>{{ selTele.alt }} m</b></div>
+          <div :class="{ low: selTele.battLow }"><small>電量</small><b>{{ selTele.batt }}%</b></div>
+          <div><small>GPS</small><b>±{{ selTele.acc }} m</b></div>
+          <div><small>訊號</small><b><span class="bars"><i v-for="n in 4" :key="n" :class="{ on: n <= selTele.link }"></i></span> {{ selTele.ageLabel }}</b></div>
+          <div><small>距集合</small><b>{{ selTele.dist }} {{ selTele.distUnit }}</b></div>
+          <div><small>預估抵達</small><b>{{ selTele.eta }}</b></div>
+        </div>
+        <div class="row">
+          <button class="btn small grow" :class="{ primary: follow }" @click="toggleFollow">{{ follow ? '🎯 跟隨中' : '🎯 跟隨' }}</button>
+          <button class="btn small grow" @click="callCar">📣 呼叫</button>
+          <button class="btn small grow" @click="flyToUser(selected)">🔍 定位</button>
+        </div>
+      </div>
+
       <div class="fab-col">
         <button class="fab glass" @click="centerMe" title="我的位置">◎</button>
       </div>
@@ -150,28 +184,46 @@
       <div class="sheet" :class="{ open: sheetOpen }">
         <div class="sheet-handle" @click="sheetOpen = !sheetOpen"><span></span></div>
         <nav class="tabs">
-          <button :class="{ active: tab === 'members' }" @click="setTab('members')">成員</button>
+          <button :class="{ active: tab === 'members' }" @click="setTab('members')">監控 <span v-if="alertCount" class="pill">{{ alertCount }}</span></button>
           <button :class="{ active: tab === 'chat' }" @click="setTab('chat')">聊天 <span v-if="unread" class="pill">{{ unread }}</span></button>
           <button :class="{ active: tab === 'replay' }" @click="setTab('replay')">回放</button>
         </nav>
 
-        <div v-show="tab === 'members'" class="sheet-body">
-          <div v-for="m in memberRows" :key="m.user_id" class="member" @click="flyToUser(m.user_id)">
-            <span class="car-dot" :style="{ background: m.car_color }"></span>
-            <div class="grow">
-              <div class="name">
-                {{ m.nickname }} <span v-if="m.user_id === me.id" class="tag">我</span>
-                <span v-if="m.role === 'owner'" class="tag">主辦</span>
-                <span v-if="online.has(m.user_id)" class="dot on"></span>
+        <div v-show="tab === 'members'" class="sheet-body gcs">
+          <div class="gcs-summary">
+            <span class="sum moving">行駛 {{ statusCount.moving }}</span>
+            <span class="sum stopped">停車 {{ statusCount.stopped }}</span>
+            <span class="sum arrived">抵達 {{ statusCount.arrived }}</span>
+            <span class="sum weak">訊號弱 {{ statusCount.weak }}</span>
+            <span class="sum lost">失聯 {{ statusCount.lost }}</span>
+            <button class="icon small-icon" @click="soundOn = !soundOn" :title="soundOn ? '關閉警示音' : '開啟警示音'">{{ soundOn ? '🔔' : '🔕' }}</button>
+          </div>
+          <div class="tiles">
+            <div v-for="t in teleRows" :key="t.uid" class="tile" :class="[t.st.key, { sel: selected === t.uid }]" @click="selectCar(t.uid, true)">
+              <div class="tile-top">
+                <span class="car-dot" :style="{ background: t.color }"></span>
+                <b class="grow ellipsis">{{ t.name }}</b>
+                <span v-if="t.isMe" class="tag">我</span>
+                <span v-if="t.online" class="dot on" title="在線"></span>
+                <span class="st-chip" :class="t.st.key">{{ t.st.label }}</span>
+                <span class="bars" :title="t.ageLabel"><i v-for="n in 4" :key="n" :class="{ on: n <= t.link }"></i></span>
               </div>
-              <div class="small muted">{{ m.car_model || '—' }}</div>
-            </div>
-            <div class="right small">
-              <div v-if="m.last">{{ kmh(m.last.speed) }} km/h <span class="src">{{ srcLabel(m.last.source) }}</span></div>
-              <div v-if="m.last" class="muted">{{ distLabel(m.last) }} · {{ ago(m.last.ts) }}</div>
-              <div v-else class="muted">尚無位置</div>
+              <div class="tile-vals">
+                <div><b>{{ t.spd }}</b><small>km/h</small></div>
+                <div><b>{{ t.hdg }}</b><small>{{ t.card }}</small></div>
+                <div><b>{{ t.alt }}</b><small>m</small></div>
+                <div :class="{ low: t.battLow }"><b>{{ t.batt }}</b><small>%電量</small></div>
+                <div><b>{{ t.dist }}</b><small>{{ t.distUnit }}</small></div>
+              </div>
             </div>
           </div>
+          <details class="log" open>
+            <summary>事件紀錄（{{ eventLog.length }}）</summary>
+            <div v-if="!eventLog.length" class="muted small">尚無事件</div>
+            <div v-for="l in eventLog" :key="l.id" class="log-row" :class="l.level" @click="selectCar(l.uid, true)">
+              <span class="muted">{{ clock(l.ts, true) }}</span> <b>{{ l.name }}</b> {{ l.text }}
+            </div>
+          </details>
         </div>
 
         <div v-show="tab === 'chat'" class="sheet-body chat">

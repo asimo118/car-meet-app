@@ -114,6 +114,10 @@ export function createSim({ ingest, postMessage }) {
         route: null,
         routeReady: false,
         s: 0,
+        battery: i === 1 ? 23 : Math.round(45 + Math.random() * 55), // 第 2 台低電量，示範警示
+        drain: 0.04 + Math.random() * 0.05,
+        dropAt: i === 2 ? now + 40000 : 0, // 第 3 台中途失聯 75 秒，示範斷訊
+        dropUntil: 0,
       });
     }
     const state = { timer: null, cars, cancelled: false };
@@ -200,8 +204,15 @@ export function createSim({ ingest, postMessage }) {
     }
 
     function send(c, t) {
+      c.battery = Math.max(1, c.battery - c.drain);
+      if (c.dropAt && t >= c.dropAt) {
+        c.dropUntil = t + 75000;
+        c.dropAt = 0;
+      }
+      if (c.dropUntil && t < c.dropUntil) return; // 模擬隧道/山區斷訊
       c.lastSent = t;
-      ingest(eventId, c.id, [{ ts: t, lat: c.lat, lng: c.lng, speed: c.speed, heading: c.heading, accuracy: 5 }], 'sim');
+      const alt = 15 + 60 * (1 + Math.sin(c.lat * 900) * Math.cos(c.lng * 700)); // 假地形高度
+      ingest(eventId, c.id, [{ ts: t, lat: c.lat, lng: c.lng, speed: c.speed, heading: c.heading, accuracy: 4 + Math.random() * 6, alt, battery: c.battery }], 'sim');
     }
 
     state.timer = setInterval(tick, TICK_MS);

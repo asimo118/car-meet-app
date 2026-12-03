@@ -83,6 +83,10 @@ createApp({
     const socketOk = ref(false);
     const toast = ref('');
     const nowTick = ref(Date.now());
+    const selected = ref(null);
+    const follow = ref(false);
+    const soundOn = ref(true);
+    const eventLog = ref([]);
     const replay = reactive({ loading: false, users: [], start: 0, end: 0, t: 0, playing: false, speed: 30, follow: '' });
 
     setInterval(() => (nowTick.value = Date.now()), 1000);
@@ -139,6 +143,153 @@ createApp({
       const s = Math.round((replay.t - replay.start) / 1000);
       return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     });
+
+    // ---------- mini GCS：遙測、狀態、警示 ----------
+    const CARD = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'];
+    const isDesktop = () => innerWidth >= 900;
+    function statusOf(last) {
+      if (!last) return { key: 'none', label: '無資料' };
+      const age = nowTick.value - last.ts;
+      if (age > 60000) return { key: 'lost', label: '失聯' };
+      if (age > 15000) return { key: 'weak', label: '訊號弱' };
+      const e = event.value;
+      if (e?.meet_lat != null && haversine(last.lat, last.lng, e.meet_lat, e.meet_lng) < 150) return { key: 'arrived', label: '已抵達' };
+      if ((last.speed ?? 0) > 1.5) return { key: 'moving', label: '行駛中' };
+      return { key: 'stopped', label: '停車' };
+    }
+    function teleOf(m) {
+      const last = lastPos[m.user_id] || m.last;
+      const age = last ? nowTick.value - last.ts : Infinity;
+      const e = event.value;
+      const d = last && e?.meet_lat != null ? haversine(last.lat, last.lng, e.meet_lat, e.meet_lng) : null;
+      const h = last?.heading;
+      const spdMs = last?.speed ?? null;
+      let eta = '—';
+      if (d != null && d < 150) eta = '已抵達';
+      else if (d != null && spdMs > 3) {
+        const min = Math.round(d / (spdMs * 0.8) / 60); // 0.8：路線比直線長的粗略係數
+        eta = min < 1 ? '< 1 分' : min + ' 分';
+      }
+      return {
+        uid: m.user_id,
+        name: m.nickname,
+        color: m.car_color,
+        isMe: m.user_id === me.value.id,
+        online: online.value.has(m.user_id),
+        st: statusOf(last),
+        spd: spdMs == null ? '—' : Math.round(spdMs * 3.6),
+        hdgRaw: h ?? null,
+        hdg: h == null ? '—' : Math.round(h) + '°',
+        card: h == null ? '方向' : CARD[Math.round(h / 45) % 8],
+        alt: last?.alt == null ? '—' : Math.round(last.alt),
+        batt: last?.battery == null ? '—' : Math.round(last.battery),
+        battLow: last?.battery != null && last.battery < 20,
+        acc: last?.accuracy == null ? '—' : Math.round(last.accuracy),
+        link: age < 5000 ? 4 : age < 10000 ? 3 : age < 15000 ? 2 : age < 60000 ? 1 : 0,
+        ageLabel: !last ? '—' : age < 60000 ? Math.round(age / 1000) + 's' : ago(last.ts),
+        dist: d == null ? '—' : d < 1000 ? Math.round(d) : (d / 1000).toFixed(1),
+        distUnit: d == null ? '距集合' : d < 1000 ? 'm 距集合' : 'km 距集合',
+        distM: d,
+        eta,
+      };
+    }
+    const teleRows = computed(() => memberRows.value.map(teleOf));
+    const statusCount = computed(() => {
+      const c = { moving: 0, stopped: 0, arrived: 0, weak: 0, lost: 0, none: 0 };
+      for (const t of teleRows.value) c[t.st.key]++;
+      return c;
+    });
+    const alertCount = computed(() => statusCount.value.lost + teleRows.value.filter((t) => t.battLow).length);
+    const selTele = computed(() => {
+      const m = members.value.find((x) => x.user_id === selected.value);
+      return m ? teleOf(m) : null;
+    });
+
+    function selectCar(uid, fly) {
+      selected.value = uid || null;
+      if (!uid) follow.value = false;
+      if (uid && fly) {
+        const p = lastPos[uid];
+        if (p) flyTo(p.lat, p.lng, 15);
+        if (!isDesktop() && innerHeight < 800) sheetOpen.value = false;
+      }
+      scheduleRender();
+    }
+    function toggleFollow() {
+      follow.value = !follow.value;
+      if (follow.value) {
+        const p = lastPos[selected.value];
+        if (p) flyTo(p.lat, p.lng, 15);
+      }
+    }
+    function callCar() {
+      const t = selTele.value;
+      if (t) postMsg({ type: 'quick', body: `📣 @${t.name} 請回報狀況` });
+    }
+
+    let logSeq = 0;
+    const prevState = new Map(); // uid -> { st, low, lag }
+    function logEvent(uid, name, text, level) {
+      eventLog.value.unshift({ id: ++logSeq, ts: Date.now(), uid, name, text, level });
+      if (eventLog.value.length > 100) eventLog.value.length = 100;
+      if (level === 'danger' || level === 'warn') {
+        if (uid !== me.value.id) say(`${name}：${text}`);
+        if (soundOn.value && level === 'danger') beep(2);
+        else if (soundOn.value) beep(1);
+      }
+    }
+    function checkAlerts() {
+      if (view.value !== 'event' || !event.value) return;
+      const rows = teleRows.value;
+      const active = rows.filter((t) => t.distM != null && ['moving', 'stopped'].includes(t.st.key));
+      const lead = active.length ? Math.min(...active.map((t) => t.distM)) : null;
+      for (const t of rows) {
+        if (t.st.key === 'none') continue;
+        const p = prevState.get(t.uid);
+        const lag = lead != null && t.distM != null && ['moving', 'stopped'].includes(t.st.key) && t.distM - lead > (p?.lag ? 2000 : 3000);
+        const low = t.battLow;
+        if (p) {
+          if (p.st !== t.st.key) {
+            if (t.st.key === 'lost') logEvent(t.uid, t.name, '失聯超過 60 秒', 'danger');
+            else if (t.st.key === 'weak') logEvent(t.uid, t.name, '訊號弱（15 秒未更新）', 'warn');
+            else if (t.st.key === 'arrived') logEvent(t.uid, t.name, '抵達集合點', 'ok');
+            else if (p.st === 'lost' || p.st === 'weak') logEvent(t.uid, t.name, '恢復連線', 'ok');
+            else if (t.st.key === 'moving' && p.st === 'stopped' && !p.departed) logEvent(t.uid, t.name, '出發', 'info');
+          }
+          if (low && !p.low) logEvent(t.uid, t.name, `電量低（${t.batt}%）`, 'warn');
+          if (lag && !p.lag) logEvent(t.uid, t.name, `落後領先車 ${((t.distM - lead) / 1000).toFixed(1)} km`, 'warn');
+        }
+        prevState.set(t.uid, { st: t.st.key, low, lag, departed: p?.departed || t.st.key === 'moving' });
+      }
+    }
+    setInterval(checkAlerts, 2000);
+
+    let audioCtx = null;
+    function beep(times = 1) {
+      try {
+        audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+        for (let i = 0; i < times; i++) {
+          const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.frequency.value = times > 1 ? 880 : 660;
+          o.connect(g);
+          g.connect(audioCtx.destination);
+          const t0 = audioCtx.currentTime + i * 0.25;
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+          o.start(t0);
+          o.stop(t0 + 0.2);
+        }
+      } catch {}
+    }
+
+    let battLevel = null;
+    navigator.getBattery?.()
+      .then((b) => {
+        battLevel = b.level * 100;
+        b.addEventListener('levelchange', () => (battLevel = b.level * 100));
+      })
+      .catch(() => {});
 
     // ---------- session ----------
     function setSession(d) {
@@ -290,6 +441,10 @@ createApp({
       members.value = [];
       messages.value = [];
       replay.users = [];
+      selected.value = null;
+      follow.value = false;
+      eventLog.value = [];
+      prevState.clear();
     }
     function leaveEvent() {
       cleanupEvent();
@@ -346,6 +501,12 @@ createApp({
         if (Object.keys(lastPos).length) fitAll();
       });
       map.on('idle', onMapIdle);
+      map.on('dragstart', () => {
+        if (follow.value) {
+          follow.value = false;
+          say('已停止跟隨');
+        }
+      });
       map.on('click', (ev) => {
         if (pickMeet.value) setMeet(ev.lngLat);
         showMenu.value = false;
@@ -359,10 +520,15 @@ createApp({
       if (tab.value === 'replay') renderReplay();
     }
 
+    const mapPadding = () =>
+      isDesktop()
+        ? { top: 70, bottom: 20, left: 0, right: sheetOpen.value ? 420 : 0 }
+        : { top: 70, bottom: (sheetOpen.value ? Math.round(innerHeight * 0.46) : 100) + 70, left: 0, right: 0 };
     function applyPadding() {
-      map?.setPadding({ top: 70, bottom: sheetOpen.value ? Math.round(innerHeight * 0.46) : 100, left: 0, right: 0 });
+      map?.setPadding(mapPadding());
     }
-    watch(sheetOpen, () => map?.easeTo({ padding: { top: 70, bottom: sheetOpen.value ? Math.round(innerHeight * 0.46) : 100, left: 0, right: 0 }, duration: 250 }));
+    watch(sheetOpen, () => map?.easeTo({ padding: mapPadding(), duration: 250 }));
+    addEventListener('resize', () => applyPadding());
 
     function renderMeet() {
       const e = event.value;
@@ -462,7 +628,7 @@ createApp({
         el.innerHTML = `<div class="car-pulse"></div><div class="car-rot">${CAR_SVG}</div><div class="car-badge"></div><div class="car-label"><span class="nm"></span><span class="sp"></span></div>`;
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          flyToUser(uid);
+          if (store === liveMarkers) selectCar(uid, false);
         });
         const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([props.lng, props.lat]).addTo(map);
         m = { marker, el, rot: el.querySelector('.car-rot'), badge: el.querySelector('.car-badge'), nm: el.querySelector('.nm'), sp: el.querySelector('.sp'), last: {} };
@@ -479,7 +645,7 @@ createApp({
       }
       const sp = props.speed == null || props.stale ? '' : `${Math.round(props.speed * 3.6)}`;
       if (L.sp !== sp) m.sp.textContent = sp ? sp + ' km/h' : '';
-      const cls = `car-marker${props.me ? ' me' : ''}${props.stale ? ' stale' : ''}${props.hasHeading ? '' : ' nohead'}`;
+      const cls = `car-marker${props.me ? ' me' : ''}${props.stale ? ' stale' : ''}${props.hasHeading ? '' : ' nohead'}${props.sel ? ' sel' : ''}`;
       if (L.cls !== cls) m.el.className = cls;
       if (L.z !== (props.me ? 3 : 2)) m.el.style.zIndex = props.me ? 3 : 2;
       m.last = { rot, color: props.color, name: props.name, sp, cls, z: props.me ? 3 : 2 };
@@ -512,6 +678,7 @@ createApp({
         const to = snapped(p);
         const from = cur ? currentAnimPos(cur, t) : to;
         anim.set(p.user_id, { from, to, t0: t, hasHeading: p.heading != null });
+        if (follow.value && p.user_id === selected.value && map) map.easeTo({ center: [to.lng, to.lat], duration: ANIM_MS, easing: (k) => k });
         const tr = trails.get(p.user_id) || [];
         tr.push([to.lng, to.lat]);
         if (tr.length > TRAIL_LEN) tr.shift();
@@ -550,6 +717,7 @@ createApp({
             me: uid === me.value.id,
             stale: last ? Date.now() - last.ts > STALE_MS : true,
             hasHeading: a.hasHeading,
+            sel: uid === selected.value,
           });
         }
       }
@@ -570,8 +738,6 @@ createApp({
       const p = lastPos[uid];
       if (p) {
         flyTo(p.lat, p.lng, 16);
-        const m = memberMap.value[uid];
-        if (m) say(`${m.nickname}${m.car_model ? '・' + m.car_model : ''}${p.speed != null ? '・' + kmh(p.speed) + ' km/h' : ''}`);
       } else say('此人尚無位置');
     }
     function centerMe() {
@@ -662,8 +828,8 @@ createApp({
       const moving = (c.speed ?? 0) > 0.8;
       const heading = moving && c.heading != null && !Number.isNaN(c.heading) ? c.heading : compassHeading;
       if (lastGeo && pos.timestamp - lastGeo.ts < 1000 && haversine(lastGeo.lat, lastGeo.lng, c.latitude, c.longitude) < 5) return;
-      const p = { ts: pos.timestamp, lat: c.latitude, lng: c.longitude, speed: c.speed, heading, accuracy: c.accuracy };
-      lastGeo = p;
+      const p = { ts: pos.timestamp, lat: c.latitude, lng: c.longitude, speed: c.speed, heading, accuracy: c.accuracy, alt: c.altitude, battery: battLevel };
+      lastGeo = { ...p, sentAt: Date.now() };
       gpsInfo.value = `±${Math.round(c.accuracy)}m`;
       if (c.accuracy > 100) return;
       buffer.push(p);
@@ -679,6 +845,14 @@ createApp({
     }
     let flushing = false;
     async function flush() {
+      // 靜止時 watchPosition 不會觸發：每 10 秒補送最後位置當心跳，避免被判定失聯
+      if (sharing.value && lastGeo && !buffer.length && Date.now() - lastGeo.sentAt > 10000) {
+        const hb = { ...lastGeo, ts: Date.now(), battery: battLevel };
+        delete hb.sentAt;
+        buffer.push(hb);
+        lastGeo.sentAt = Date.now();
+        onPositions([{ user_id: me.value.id, ...hb, source: 'web' }]);
+      }
       if (flushing || !buffer.length || !event.value) return;
       flushing = true;
       const pts = buffer.splice(0, 500);
@@ -916,6 +1090,7 @@ createApp({
       demoLogin, logout, go, createEvent, joinEvent, openEvent, leaveEvent, saveProfile, createToken, deleteToken,
       toggleShare, enableCompass, sendQuick, sendText, sendLocation, setTab, loadReplay, renderReplay, togglePlay,
       startSim, stopSim, endEvent, shareInvite, flyTo, flyToUser, centerMe, fitAll,
+      selected, follow, soundOn, eventLog, teleRows, statusCount, alertCount, selTele, selectCar, toggleFollow, callCar,
     };
   },
 }).mount('#app');

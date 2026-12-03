@@ -67,8 +67,8 @@ const q = {
      FROM event_members m JOIN users u ON u.id = m.user_id WHERE m.event_id = ? ORDER BY m.joined_at`
   ),
   insertPos: db.prepare(
-    `INSERT OR IGNORE INTO positions (event_id, user_id, ts, lat, lng, speed, heading, accuracy, source)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT OR IGNORE INTO positions (event_id, user_id, ts, lat, lng, speed, heading, accuracy, source, alt, battery)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ),
   insertMsg: db.prepare(
     `INSERT INTO messages (event_id, user_id, type, body, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -109,12 +109,14 @@ const toLive = (r) => ({
   speed: r.speed,
   heading: r.heading,
   accuracy: r.accuracy,
+  alt: r.alt,
+  battery: r.battery,
   source: r.source,
 });
 
 const ingestTx = db.transaction((eventId, userId, pts, source) => {
   for (const p of pts) {
-    q.insertPos.run(eventId, userId, p.ts, p.lat, p.lng, p.speed, p.heading, p.accuracy, source);
+    q.insertPos.run(eventId, userId, p.ts, p.lat, p.lng, p.speed, p.heading, p.accuracy, source, p.alt, p.battery);
   }
 });
 
@@ -132,7 +134,11 @@ function normalizePoint(p) {
   if (heading !== null && (heading < 0 || heading > 360)) heading = null;
   let speed = num(p.speed);
   if (speed !== null && speed < 0) speed = null;
-  return { ts: Math.round(ts), lat, lng, speed, heading, accuracy: num(p.accuracy) };
+  const alt = num(p.alt ?? p.altitude);
+  let battery = num(p.battery ?? p.batt);
+  if (battery !== null && battery <= 1 && !Number.isInteger(battery)) battery *= 100;
+  if (battery !== null && (battery < 0 || battery > 100)) battery = null;
+  return { ts: Math.round(ts), lat, lng, speed, heading, accuracy: num(p.accuracy), alt, battery: battery === null ? null : Math.round(battery) };
 }
 
 function ingest(eventId, userId, rawPoints, source = 'web') {
@@ -461,7 +467,8 @@ app.all('/ingest/osmand', (req, res) => {
     const locs = Array.isArray(body.location) ? body.location : [body.location];
     for (const l of locs) {
       const c = l.coords || l;
-      points.push({ ts: l.timestamp, lat: c.latitude, lng: c.longitude, speed: c.speed, heading: c.heading, accuracy: c.accuracy });
+      const lvl = l.battery?.level;
+      points.push({ ts: l.timestamp, lat: c.latitude, lng: c.longitude, speed: c.speed, heading: c.heading, accuracy: c.accuracy, alt: c.altitude, battery: lvl == null ? null : lvl <= 1 ? lvl * 100 : lvl });
     }
   } else {
     const p = { ...body, ...req.query };
@@ -473,6 +480,8 @@ app.all('/ingest/osmand', (req, res) => {
       speed: knots === null ? null : knots * 0.514444,
       heading: p.bearing ?? p.heading,
       accuracy: p.accuracy,
+      alt: p.altitude ?? p.alt,
+      battery: p.batt ?? p.battery,
     });
   }
   if (!token) return res.status(400).send('missing id');

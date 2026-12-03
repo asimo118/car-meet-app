@@ -75,3 +75,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_event ON messages(event_id, id);
 `);
+
+// v2: telemetry columns
+const cols = db.prepare('PRAGMA table_info(positions)').all().map((c) => c.name);
+if (!cols.includes('alt')) db.exec('ALTER TABLE positions ADD COLUMN alt REAL');
+if (!cols.includes('battery')) db.exec('ALTER TABLE positions ADD COLUMN battery REAL');
