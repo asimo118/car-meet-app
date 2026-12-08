@@ -37,7 +37,7 @@ services:
     command: caddy reverse-proxy --from ${SITE_ADDRESS:-localhost} --to app:3000 ${CADDY_FLAGS:-}
     ports:
       - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
     volumes:
       - caddy_data:/data                 # 憑證（含內部 CA 根憑證）
       - caddy_config:/config

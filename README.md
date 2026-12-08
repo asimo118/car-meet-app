@@ -42,7 +42,7 @@ git push main
 3. iPhone：安裝描述檔 → 設定 → 一般 → 關於本機 → 憑證信任設定 → 打開「完全信任」
    Android：設定 → 安全性 → 加密與憑證 → 安裝憑證 → CA 憑證
 
-- 80/443 被其他服務占用：改 `HTTP_PORT` / `HTTPS_PORT`，且 `SITE_ADDRESS` 要帶 port（如 `https://192.168.1.50:8443`），並把 port 對應改成同一個數字（`8443:8443`）。
+- 443 被其他服務占用：設 `HTTPS_PORT=8443`，`SITE_ADDRESS` 也要帶 port（如 `https://192.168.1.50:8443`）。
 - 自有網域用 Let's Encrypt 時，對外必須是 80/443。
 
 ### 本機從原始碼跑
