@@ -1,0 +1,33 @@
+# 固定網址：Cloudflare 具名 Tunnel（需要一個 DNS 由 Cloudflare 管理的網域）
+# Portainer Compose path 改填：docker-compose.tunnel.yml
+# Cloudflare Zero Trust → Networks → Tunnels → Create tunnel → 複製 token → 填 CF_TUNNEL_TOKEN
+# Public hostname：meet.<你的網域> → Service：http://app:3000
+services:
+  app:
+    image: ghcr.io/asimo118/car-meet-app:latest
+    pull_policy: always
+    container_name: carmeet-app
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-please-change-me}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      DEMO_LOGIN: ${DEMO_LOGIN:-true}
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+      SIM_DIST_M: ${SIM_DIST_M:-3000-10000}
+    volumes:
+      - carmeet_data:/data
+    restart: unless-stopped
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: carmeet-tunnel
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:?set CF_TUNNEL_TOKEN}
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  carmeet_data:

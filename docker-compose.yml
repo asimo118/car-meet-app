@@ -2,13 +2,18 @@
 #   Repository URL：https://github.com/asimo118/car-meet-app
 #   Reference：refs/heads/release
 #   Compose path：docker-compose.yml
+#
+# HTTPS 有兩條路（可同時用）：
+#   1. caddy：區網 / 自有網域的 HTTPS（SITE_ADDRESS 決定憑證來源）
+#   2. tunnel：Cloudflare 臨時 HTTPS 網址（免網域，網址重啟會變）
+# 固定網址請改用 docker-compose.tunnel.yml（Cloudflare 具名 Tunnel）
 services:
   app:
     image: ghcr.io/asimo118/car-meet-app:latest
     pull_policy: always
     container_name: carmeet-app
     ports:
-      - "${APP_PORT:-3000}:3000"
+      - "${APP_PORT:-3000}:3000"          # 內部 HTTP（除錯用）
     environment:
       JWT_SECRET: ${JWT_SECRET:-please-change-me}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -21,7 +26,26 @@ services:
       - carmeet_data:/data
     restart: unless-stopped
 
-  # 臨時 HTTPS 網址：carmeet-tunnel 的 Logs 找 trycloudflare.com
+  # HTTPS 反向代理（含 WebSocket）
+  #   SITE_ADDRESS=meet.example.com     → Let's Encrypt 正式憑證（路由器需轉 80/443 到這台）
+  #   SITE_ADDRESS=192.168.1.50         → Caddy 內部 CA 自簽憑證（區網用）
+  #   SITE_ADDRESS=localhost            → 本機 https://localhost
+  #   主機名稱非公開網域（如 macmini.local）→ 另設 CADDY_FLAGS=--internal-certs
+  caddy:
+    image: caddy:2
+    container_name: carmeet-caddy
+    command: caddy reverse-proxy --from ${SITE_ADDRESS:-localhost} --to app:3000 ${CADDY_FLAGS:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data                 # 憑證（含內部 CA 根憑證）
+      - caddy_config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  # Cloudflare 臨時 HTTPS 網址：carmeet-tunnel 的 Logs 找 trycloudflare.com
   tunnel:
     image: cloudflare/cloudflared:latest
     container_name: carmeet-tunnel
@@ -32,3 +56,5 @@ services:
 
 volumes:
   carmeet_data:
+  caddy_data:
+  caddy_config:

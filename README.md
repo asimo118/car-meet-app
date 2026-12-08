@@ -27,6 +27,24 @@ git push main
 > 第一次 push 後要等 Actions 跑完（約 3–8 分鐘）才會有 `release` 分支和 image。
 > 若 GHCR 的 package 是 private：到 GitHub → Packages → car-meet-app → Package settings 改成 Public，或在 Portainer → Registries 加入 ghcr.io（帳號＋有 `read:packages` 權限的 token）。
 
+### HTTPS 設定（手機定位一定要 HTTPS）
+
+| 方式 | 設定 | 網址 | 適合 |
+|---|---|---|---|
+| **Cloudflare 臨時網址**（預設） | 不用設定 | `carmeet-tunnel` Logs 裡的 `https://xxxx.trycloudflare.com` | 快速 Demo；重啟會換網址 |
+| **Caddy＋區網 IP** | `SITE_ADDRESS=192.168.1.50` | `https://192.168.1.50` | 同一個 Wi-Fi 內測試 |
+| **Caddy＋自有網域** | `SITE_ADDRESS=meet.example.com`，DNS A 記錄指向家裡 IP，路由器轉 80/443 到 Mac Mini | `https://meet.example.com` | 固定網址、正式憑證 |
+| **Cloudflare 具名 Tunnel** | Compose path 改 `docker-compose.tunnel.yml`，填 `CF_TUNNEL_TOKEN` | `https://meet.<你的網域>` | 固定網址、不用開 port（推薦） |
+
+**Caddy 區網自簽憑證**：手機第一次開會跳「連線不是私人連線」。要讓定位正常運作，請把 Caddy 根憑證裝進手機：
+1. Portainer → Containers → `carmeet-caddy` → Console（sh）：`cat /data/caddy/pki/authorities/local/root.crt`
+2. 存成 `caddy-root.crt` 傳到手機
+3. iPhone：安裝描述檔 → 設定 → 一般 → 關於本機 → 憑證信任設定 → 打開「完全信任」
+   Android：設定 → 安全性 → 加密與憑證 → 安裝憑證 → CA 憑證
+
+- 80/443 被其他服務占用：改 `HTTP_PORT` / `HTTPS_PORT`，且 `SITE_ADDRESS` 要帶 port（如 `https://192.168.1.50:8443`），並把 port 對應改成同一個數字（`8443:8443`）。
+- 自有網域用 Let's Encrypt 時，對外必須是 80/443。
+
 ### 本機從原始碼跑
 ```bash
 cp .env.example .env
